@@ -22,6 +22,55 @@ const GATE_INFO = {
   6: { title: 'Continuous Optimization', desc: 'Monitor, measure and improve the agent over time', color: 'from-amber-500 to-orange-600' },
 };
 
+const GATE_REQUIRED_FIELDS = {
+  1: [
+    'business_fn','oracle_module','process_desc','decision_intensity','exception_freq','manual_dependency',
+    'sla_delays','revenue_leakage','error_frequency','scalability_limit','business_impact_score',
+    'business_impact_remarks','process_friction_score','process_friction_remarks','data_readiness_score',
+    'data_readiness_remarks','governance_feasibility_score','governance_feasibility_remarks',
+    'implementation_complexity_score','implementation_complexity_remarks','kpi_impacted','pct_improvement',
+    'effort_reduction','financial_impact',
+  ],
+  2: [
+    'oracle_module','integration_method','data_sources','processing_mode','agent_type','llm_layer',
+    'rule_engine','memory_type','external_systems','policy_engine','human_loop_points',
+    'escalation_trigger','logging_mechanism','data_classification','masking_required',
+    'access_roles','hosting_model','architecture_notes',
+  ],
+  3: [
+    'governance_level','max_transaction_value','confidence_threshold','restricted_actions',
+    'mandatory_approval','compliance_risks','data_exposure_risks','override_mechanism',
+    'rollback_process','log_retention','monitoring_freq','exception_reporting','governance_owner',
+  ],
+  4: [
+    'oracle_objects','workflow_states','pricing_logic','exception_types','deterministic_rules',
+    'ai_reasoning','hybrid_model','feedback_method','correction_loop','improvement_cycle',
+    'performance_kpis','edge_cases','ambiguity_strategy','escalation_triggers',
+  ],
+  5: [
+    'total_scenarios','normal_coverage','exception_coverage','high_risk_coverage',
+    'decision_accuracy_target','decision_accuracy_achieved','false_positive_rate_target',
+    'false_positive_rate_achieved','processing_time_target','processing_time_achieved',
+    'human_override_rate_target','human_override_rate_achieved','prompt_injection_tested',
+    'policy_breach_tested','data_integrity_validated','performance_validated',
+    'stress_test_notes','go_live_status','approval_authority',
+  ],
+  6: [
+    'action_accuracy','false_positive','override_frequency','roi_achieved','adoption_rate',
+    'sla_adherence','policy_updates','prompt_tuning','model_updates','issues_detected',
+    'corrective_actions','planned_improvements','next_review_date','improvement_cycle',
+    'agent_health','reviewed_by',
+  ],
+};
+
+const isGateDataComplete = (gateNum, data) => {
+  const fields = GATE_REQUIRED_FIELDS[gateNum] || [];
+  return fields.every(k => {
+    const value = data?.[k];
+    return value !== undefined && value !== null && `${value}`.trim().length > 0;
+  });
+};
+
 export default function GateWizard() {
   const { id, gate } = useParams();
   const gateNum = parseInt(gate);
@@ -49,21 +98,15 @@ export default function GateWizard() {
           try { existingData = JSON.parse(existingData); } catch { existingData = {}; }
         }
         const hasData = Object.keys(existingData).length > 0;
+        const completeData = hasData && isGateDataComplete(gateNum, existingData);
         setGateData(existingData);
-        setAutoFillDone(hasData);
+        setAutoFillDone(completeData);
 
         const completed = [];
         for (let g = 1; g <= 6; g++) {
           if (g < ucRes.data.current_gate) completed.push(g);
         }
         setCompletedGates(completed);
-
-        // Auto-trigger fill if gate is completely empty
-        // (may already be filled by background autofill-all on creation)
-        if (!hasData) {
-          // Wait 2 seconds first — background fill may have just completed
-          setTimeout(() => handleAutoFill(ucRes.data), 2000);
-        }
       } catch {
         toast.error('Failed to load gate data');
       }
@@ -72,32 +115,48 @@ export default function GateWizard() {
   }, [id, gateNum]);
 
   const handleAutoFill = async (uc) => {
-    const ucData = uc || useCase;
-    if (!ucData) return;
-    setAutoFilling(true);
-    const toastId = toast.loading(`🤖 AI is thinking and filling Gate ${gateNum}...`, { duration: 60000 });
-    try {
-      const res = await autofillGate(id, gateNum);
-      // Parse data — ensure we always get an object not a string
-      let filled = res.data.data || {};
-      if (typeof filled === 'string') {
-        try { filled = JSON.parse(filled); } catch { filled = {}; }
-      }
-      setGateData(filled);
-      setAutoFillDone(true);
-      toast.dismiss(toastId);
-      toast.success('✨ AI has filled all fields! Review and edit if needed.', { duration: 4000 });
-    } catch (e) {
-      toast.dismiss(toastId);
-      if (e.response?.status === 503) {
-        toast.error('⚠️ Ollama AI is not running. Please start it with: ollama serve', { duration: 6000 });
-      } else {
-        toast.error('AI auto-fill failed. You can fill manually or try again.', { duration: 4000 });
-      }
-    } finally {
-      setAutoFilling(false);
+  const ucData = uc || useCase;
+  if (!ucData) return;
+  setAutoFilling(true);
+  const toastId = toast.loading(`🤖 AI is thinking and filling Gate ${gateNum}...`, { duration: 60000 });
+  try {
+    const res = await autofillGate(id, gateNum);
+    // Parse data — ensure we always get an object not a string
+    let filled = res.data.data || {};
+    if (typeof filled === 'string') {
+      try { filled = JSON.parse(filled); } catch { filled = {}; }
     }
-  };
+
+    // 👇 NEW CHECK: verify we actually got data
+    if (!filled || Object.keys(filled).length === 0) {
+      toast.dismiss(toastId);
+      toast.error('AI returned no data. Please try again or fill manually.', { duration: 5000 });
+      setAutoFilling(false);
+      return;
+    }
+
+    // Optional: warn if some required fields are missing
+    const requiredFields = GATE_REQUIRED_FIELDS[gateNum] || [];
+    const missing = requiredFields.filter(f => !filled[f] || filled[f] === '');
+    if (missing.length > 0) {
+      toast.warning(`AI filled partially. Missing: ${missing.slice(0,3).join(', ')}${missing.length>3 ? '...' : ''}`, { duration: 5000 });
+    }
+
+    setGateData(filled);
+    setAutoFillDone(true);
+    toast.dismiss(toastId);
+    toast.success('✨ AI has filled all fields! Review and edit if needed.', { duration: 4000 });
+  } catch (e) {
+    toast.dismiss(toastId);
+    if (e.response?.status === 503) {
+      toast.error('⚠️ Ollama AI is not running. Please start it with: ollama serve', { duration: 6000 });
+    } else {
+      toast.error('AI auto-fill failed. You can fill manually or try again.', { duration: 4000 });
+    }
+  } finally {
+    setAutoFilling(false);
+  }
+};
 
   const handleSave = async (markComplete = false) => {
     setSaving(true);
@@ -193,20 +252,20 @@ export default function GateWizard() {
           </button>
         </div>
       ) : (
-        <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 mb-5 flex items-center justify-between">
+        <div className="bg-slate-50 border-2 border-slate-200 rounded-2xl p-4 mb-5 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <span className="text-2xl">⚠️</span>
+            <span className="text-2xl">💡</span>
             <div>
-              <div className="font-bold text-amber-800">Ollama AI is not running</div>
-              <div className="text-sm text-amber-600">Start Ollama to auto-fill, or fill the form manually below.</div>
+              <div className="font-bold text-slate-800">Click to auto-fill this gate with AI</div>
+              <div className="text-sm text-slate-600">Use Ollama to generate Gate {gateNum} content from your use case.</div>
             </div>
           </div>
           <button
             onClick={() => handleAutoFill()}
             disabled={autoFilling}
-            className="text-xs bg-amber-600 text-white px-3 py-2 rounded-lg hover:bg-amber-700 transition-colors whitespace-nowrap"
+            className="text-xs bg-slate-900 text-white px-3 py-2 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap"
           >
-            🤖 Try Auto-Fill
+            🤖 Auto-Fill Gate {gateNum}
           </button>
         </div>
       )}
