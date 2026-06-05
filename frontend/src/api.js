@@ -16,3 +16,13 @@ export const aiSuggest        = (prompt)     => api.post('/ai/suggest', { prompt
 export const debugGate        = (ucId, g)    => api.get(`/debug/gate/${ucId}/${g}`);
 
 export default api;
+
+
+api.interceptors.request.use(request => {
+  console.log(`[API] ${request.method.toUpperCase()} ${request.url}`, request.params || request.data);
+  return request;
+});
+api.interceptors.response.use(response => {
+  console.log(`[API] Response for ${response.config.url}:`, response.status);
+  return response;
+});

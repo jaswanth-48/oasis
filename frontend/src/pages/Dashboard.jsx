@@ -1,7 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { getUseCases, deleteUseCase, autofillAllGates } from '../api';
+import { getUseCases, deleteUseCase } from '../api';
 import axios from 'axios';
 
 const api = axios.create({ baseURL: 'http://localhost:8000' });
@@ -22,6 +22,18 @@ function NewUseCaseModal({ onClose, onCreate }) {
   const [text, setText] = useState('');
   const [loading, setLoading] = useState(false);
   const [phase, setPhase] = useState('idle');
+  const [showProgress, setShowProgress] = useState(false);
+  const [progressCompleted, setProgressCompleted] = useState(0);
+  const intervalRef = useRef(null);   // to store interval ID
+
+  // Cleanup interval when modal unmounts
+  useEffect(() => {
+    return () => {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+      }
+    };
+  }, []);
 
   const submit = async () => {
     if (!text.trim() || text.trim().length < 20) {
@@ -33,14 +45,31 @@ function NewUseCaseModal({ onClose, onCreate }) {
       setTimeout(() => setPhase('creating'), 3000);
       const res = await api.post('/usecases/from-text', { text: text.trim() });
       setPhase('done');
-      autofillAllGates(res.data.id).catch(() => {});
-      onCreate(res.data);
-      onClose();
-      toast.success('Use case created! AI is filling all 6 gates in background...');
+      const newUc = res.data;
+
+      // Show progress modal and start polling
+      setShowProgress(true);
+      setLoading(false);
+
+      intervalRef.current = setInterval(async () => {
+        try {
+          const statusRes = await api.get(`/usecases/${newUc.id}/gates-status`);
+          setProgressCompleted(statusRes.data.completed.length);
+          if (statusRes.data.ready) {
+            clearInterval(intervalRef.current);
+            intervalRef.current = null;
+            setShowProgress(false);
+            onCreate(newUc);   // this will navigate to gate 1
+            onClose();         // close the creation modal
+          }
+        } catch (err) {
+          console.error("Progress check failed", err);
+        }
+      }, 2000);
+
     } catch (e) {
       toast.error('Could not create use case. Is the backend running?');
       setPhase('idle');
-    } finally {
       setLoading(false);
     }
   };
@@ -58,7 +87,7 @@ function NewUseCaseModal({ onClose, onCreate }) {
         <div className="bg-gradient-to-r from-indigo-600 to-indigo-800 rounded-t-2xl p-6 text-white">
           <h2 className="text-xl font-black">Describe Your Business Scenario</h2>
           <p className="text-indigo-200 text-sm mt-1">
-            Write in plain English — the AI will understand and fill all 6 gates automatically
+            Write in plain English — the AI will understand your scenario and create the use case. Then fill gates manually one by one.
           </p>
         </div>
         <div className="p-6">
@@ -67,9 +96,7 @@ function NewUseCaseModal({ onClose, onCreate }) {
             value={text}
             onChange={e => setText(e.target.value)}
             disabled={loading}
-            placeholder="Describe your business process or problem in plain English...
-
-For example: Our finance team manually reviews 500 invoices per week in Oracle ERP. Each invoice requires checking vendor details and PO matching. The process takes 3-5 days and causes payment delays..."
+            placeholder="Describe your business process or problem in plain English... (min 20 characters)"
             className="w-full border-2 border-slate-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-indigo-500 resize-none bg-white disabled:opacity-60 leading-relaxed"
           />
           <div className="flex justify-between items-center mt-1 mb-4">
@@ -118,6 +145,21 @@ For example: Our finance team manually reviews 500 invoices per week in Oracle E
           </div>
         </div>
       </div>
+
+      {/* Progress overlay – appears while gates are being filled */}
+      {showProgress && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-2xl p-8 max-w-md w-full text-center">
+            <div className="text-4xl mb-4 animate-spin">🤖</div>
+            <h3 className="text-xl font-bold mb-2">AI is filling all 6 gates...</h3>
+            <p className="text-sm text-slate-500 mb-4">This may take 1-2 minutes</p>
+            <div className="w-full bg-slate-200 rounded-full h-2.5 mb-2">
+              <div className="bg-indigo-600 h-2.5 rounded-full transition-all duration-300" style={{ width: `${(progressCompleted / 6) * 100}%` }}></div>
+            </div>
+            <p className="text-xs text-slate-400">{progressCompleted} of 6 gates completed</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
